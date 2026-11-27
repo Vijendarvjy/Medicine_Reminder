@@ -116,4 +116,4 @@ This app is a reminder aid only. It does not give medical advice. Always follow 
 
 ## Author
 
-Vijendar Eslavath, AI Trainer, Nirmaan Organization
+Vijendar Eslavath
