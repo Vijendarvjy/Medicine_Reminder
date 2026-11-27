@@ -4,6 +4,11 @@ import json
 import os
 import uuid
 
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
+
 # ---------------------------------------------------------------
 # Page configuration
 # ---------------------------------------------------------------
@@ -97,8 +102,24 @@ def save_medicines(medicines):
 if "medicines" not in st.session_state:
     st.session_state.medicines = load_medicines()
 
-today_str = datetime.date.today().isoformat()
-now = datetime.datetime.now()
+# Cloud servers run in UTC, so always use the user's own timezone.
+# Change this to your timezone, e.g. "America/New_York" or "Europe/London".
+TIMEZONE = "Asia/Kolkata"
+
+
+def get_local_now():
+    try:
+        if ZoneInfo is not None:
+            return datetime.datetime.now(ZoneInfo(TIMEZONE))
+    except Exception:
+        pass
+    # Fallback: India Standard Time (UTC+5:30)
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    return datetime.datetime.now(ist)
+
+
+now = get_local_now()
+today_str = now.date().isoformat()
 current_time = now.strftime("%H:%M")
 
 
@@ -193,4 +214,7 @@ else:
 # ---------------------------------------------------------------
 # Footer
 # ---------------------------------------------------------------
-st.info(f"🕒 Current Time: {current_time}. Keep up the healthy routine!")
+st.info(
+    f"🕒 Current Time: {now.strftime('%I:%M %p')} ({current_time}) | "
+    f"{now.strftime('%A, %d %B %Y')}. Keep up the healthy routine!"
+)
