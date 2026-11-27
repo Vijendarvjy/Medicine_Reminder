@@ -1,17 +1,30 @@
 import streamlit as st
 import datetime
-import time
-import pandas as pd
+import json
+import os
+import uuid
 
-# Set page configuration
+# ---------------------------------------------------------------
+# Page configuration
+# ---------------------------------------------------------------
 st.set_page_config(
     page_title="Grandparent Medicine Reminder",
-    page_icon="👵👴",
-    layout="centered"
+    page_icon="👵",
+    layout="centered",
 )
 
-# Custom styling for older adults (large fonts, clear contrast)
-css_style = '''
+# Optional: auto-refresh every 60 seconds so overdue status stays current.
+# Install with: pip install streamlit-autorefresh
+try:
+    from streamlit_autorefresh import st_autorefresh
+    st_autorefresh(interval=60 * 1000, key="clock_refresh")
+except ImportError:
+    pass
+
+# ---------------------------------------------------------------
+# Styling for older adults (large fonts, clear contrast)
+# ---------------------------------------------------------------
+css_style = """
 <style>
 .grandma-title {
     font-size: 42px !important;
@@ -26,75 +39,158 @@ css_style = '''
 .large-text {
     font-size: 20px !important;
 }
-div.stButton > button:first-child {
-    font-size: 24px !important;
+.overdue {
+    color: #C0392B;
+    font-weight: bold;
+}
+div.stButton > button {
+    font-size: 22px !important;
     height: 3em;
     width: 100%;
-    background-color: #27AE60;
-    color: white;
     border-radius: 10px;
 }
+div.stButton > button[kind="primary"],
+div.stButton > button[data-testid="stBaseButton-primary"] {
+    background-color: #27AE60;
+    color: white;
+    border: none;
+}
 </style>
-'''
+"""
 st.markdown(css_style, unsafe_allow_html=True)
 
-st.markdown('<p class="grandma-title">👵 Grandparent Medicine Reminder 👴</p>', unsafe_allow_html=True)
+st.markdown(
+    '<p class="grandma-title">👵 Grandparent Medicine Reminder 👴</p>',
+    unsafe_allow_html=True,
+)
 st.write("---")
 
-# Initialize session states for storing medicines
-if "medicines" not in st.session_state:
-    st.session_state.medicines = [
-        {"name": "Vitamin D", "time": "08:00", "taken": False, "dosage": "1 Tablet"},
-        {"name": "Blood Pressure Medicine", "time": "20:00", "taken": False, "dosage": "1/2 Tablet"}
-    ]
+# ---------------------------------------------------------------
+# Storage helpers (saved to a JSON file so data survives refresh)
+# ---------------------------------------------------------------
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "medicines.json")
 
-# Sidebar - Add New Medicine
+DEFAULT_MEDICINES = [
+    {"id": "default-1", "name": "Vitamin D", "time": "08:00", "dosage": "1 Tablet", "last_taken": None},
+    {"id": "default-2", "name": "Blood Pressure Medicine", "time": "20:00", "dosage": "1/2 Tablet", "last_taken": None},
+]
+
+
+def load_medicines():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            pass
+    return [dict(m) for m in DEFAULT_MEDICINES]
+
+
+def save_medicines(medicines):
+    try:
+        with open(DATA_FILE, "w", encoding="utf-8") as f:
+            json.dump(medicines, f, indent=2)
+    except OSError:
+        st.warning("Could not save data to disk. Changes will last only for this session.")
+
+
+if "medicines" not in st.session_state:
+    st.session_state.medicines = load_medicines()
+
+today_str = datetime.date.today().isoformat()
+now = datetime.datetime.now()
+current_time = now.strftime("%H:%M")
+
+
+def is_taken_today(med):
+    return med.get("last_taken") == today_str
+
+
+# ---------------------------------------------------------------
+# Sidebar - add a new medicine
+# ---------------------------------------------------------------
 st.sidebar.markdown("## ➕ Add New Medicine")
 new_med = st.sidebar.text_input("Medicine Name:", placeholder="e.g., Aspirin")
 new_dosage = st.sidebar.text_input("Dosage:", placeholder="e.g., 1 pill")
 new_time = st.sidebar.time_input("Reminder Time:", datetime.time(8, 0))
 
 if st.sidebar.button("Save Medicine 💾"):
-    if new_med:
-        formatted_time = new_time.strftime("%H:%M")
+    if new_med.strip():
         st.session_state.medicines.append({
-            "name": new_med,
-            "time": formatted_time,
-            "taken": False,
-            "dosage": new_dosage
+            "id": str(uuid.uuid4()),
+            "name": new_med.strip(),
+            "time": new_time.strftime("%H:%M"),
+            "dosage": new_dosage.strip(),
+            "last_taken": None,
         })
-        st.sidebar.success(f"Added {new_med} successfully!")
+        save_medicines(st.session_state.medicines)
+        st.toast(f"Added {new_med.strip()} successfully!", icon="✅")
         st.rerun()
     else:
         st.sidebar.warning("Please enter a medicine name.")
 
-# Main Dashboard Display
-st.markdown('<p class="grandma-header">📅 Today's Schedule</p>', unsafe_allow_html=True)
+# ---------------------------------------------------------------
+# Main dashboard
+# ---------------------------------------------------------------
+st.markdown('<p class="grandma-header">📅 Today\'s Schedule</p>', unsafe_allow_html=True)
 
-if not st.session_state.medicines:
+medicines = st.session_state.medicines
+
+if not medicines:
     st.info("No medicines scheduled yet. Add some in the sidebar!")
 else:
-    for idx, med in enumerate(st.session_state.medicines):
-        status_emoji = "✅ Taken" if med["taken"] else "⏳ Pending"
-        col1, col2, col3 = st.columns([3, 1.5, 1.5])
-        
+    # Progress summary
+    taken_count = sum(1 for m in medicines if is_taken_today(m))
+    st.progress(taken_count / len(medicines))
+    st.markdown(
+        f"<p class='large-text'>{taken_count} of {len(medicines)} medicines taken today</p>",
+        unsafe_allow_html=True,
+    )
+    st.write("---")
+
+    # Show in time order
+    for med in sorted(medicines, key=lambda m: m["time"]):
+        med_id = med["id"]
+        taken = is_taken_today(med)
+        overdue = (not taken) and med["time"] < current_time
+
+        if taken:
+            status = "✅ Taken"
+        elif overdue:
+            status = "<span class='overdue'>⚠️ Overdue</span>"
+        else:
+            status = "⏳ Pending"
+
+        col1, col2, col3, col4 = st.columns([3, 1.6, 1.6, 0.7])
+
         with col1:
-            st.markdown(f"<p class='large-text'>🔔 <b>{med['time']}</b> - {med['name']} ({med['dosage']})</p>", unsafe_allow_html=True)
+            dosage_text = f" ({med['dosage']})" if med.get("dosage") else ""
+            st.markdown(
+                f"<p class='large-text'>🔔 <b>{med['time']}</b> - {med['name']}{dosage_text}</p>",
+                unsafe_allow_html=True,
+            )
         with col2:
-            st.markdown(f"Status: **{status_emoji}**")
+            st.markdown(f"<p class='large-text'>{status}</p>", unsafe_allow_html=True)
         with col3:
-            if not med["taken"]:
-                if st.button("I took it! 👍", key=f"take_{idx}"):
-                    st.session_state.medicines[idx]["taken"] = True
-                    st.success(f"Great job taking your {med['name']}!")
-                    time.sleep(1)
+            if not taken:
+                if st.button("I took it! 👍", key=f"take_{med_id}", type="primary"):
+                    med["last_taken"] = today_str
+                    save_medicines(medicines)
+                    st.toast(f"Great job taking your {med['name']}!", icon="🎉")
                     st.rerun()
             else:
-                if st.button("Reset 🔄", key=f"reset_{idx}"):
-                    st.session_state.medicines[idx]["taken"] = False
+                if st.button("Undo 🔄", key=f"reset_{med_id}"):
+                    med["last_taken"] = None
+                    save_medicines(medicines)
                     st.rerun()
+        with col4:
+            if st.button("🗑️", key=f"del_{med_id}", help="Delete this medicine"):
+                st.session_state.medicines = [m for m in medicines if m["id"] != med_id]
+                save_medicines(st.session_state.medicines)
+                st.rerun()
         st.write("---")
 
-# Simple AI/Helper reminder notification simulation
-current_time = datetime.datetime.now().strftime("%H:%M")
+# ---------------------------------------------------------------
+# Footer
+# ---------------------------------------------------------------
 st.info(f"🕒 Current Time: {current_time}. Keep up the healthy routine!")
